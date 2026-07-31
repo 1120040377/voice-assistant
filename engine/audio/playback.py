@@ -1,6 +1,7 @@
-"""扬声器播放：一次性播放 + 流式无缝续播（支持 barge-in 掐断）"""
+"""扬声器播放：一次性播放 + 流式无缝续播（支持 barge-in 掐断、暂停判定）"""
 import queue
 import threading
+import time
 
 import numpy as np
 import sounddevice as sd
@@ -32,9 +33,12 @@ class StreamingPlayer:
         self.q: "queue.Queue" = queue.Queue()
         self._playing = threading.Event()
         self._stop = threading.Event()
+        self._pause = threading.Event()
         self._done = threading.Event()
         self._done.set()
         self._thread: threading.Thread | None = None
+        self.out_rms = 0.0  # 当前正在输出的 100ms 块 RMS（叠话检测的回声参考）
+        self.ref_tap = None  # callable(block)：写设备前回调，AEC 取播放参考用
 
     def start(self):
         self._stop.clear()
@@ -48,8 +52,16 @@ class StreamingPlayer:
     def finish(self):
         self.q.put(self._END)
 
+    def pause(self):
+        """暂停出声（叠话判定期间），队列保留，resume() 无缝续播。"""
+        self._pause.set()
+
+    def resume(self):
+        self._pause.clear()
+
     def stop(self):
         self._stop.set()
+        self._pause.clear()
         try:
             while True:
                 self.q.get_nowait()
@@ -76,9 +88,20 @@ class StreamingPlayer:
                 # 分小块写入，便于 stop 快速生效
                 block = 2400  # 100ms
                 for i in range(0, len(item), block):
+                    while self._pause.is_set() and not self._stop.is_set():
+                        self.out_rms = 0.0
+                        time.sleep(0.02)
                     if self._stop.is_set():
                         break
-                    stream.write(item[i : i + block])
+                    blk = item[i : i + block]
+                    self.out_rms = float(np.sqrt(np.mean(blk * blk)))
+                    tap = self.ref_tap
+                    if tap is not None:
+                        try:
+                            tap(blk)
+                        except Exception:
+                            pass
+                    stream.write(blk)
         finally:
             try:
                 if self._stop.is_set():
@@ -87,4 +110,5 @@ class StreamingPlayer:
                 stream.close()
             except Exception:
                 pass
+            self.out_rms = 0.0
             self._done.set()

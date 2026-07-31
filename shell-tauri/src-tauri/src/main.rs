@@ -35,12 +35,7 @@ fn engine_running() -> bool {
     .is_ok()
 }
 
-fn spawn_engine(app: &AppHandle) {
-    if engine_running() {
-        // 引擎已在跑（手动启动/pystray 壳），复用，避免双实例抢麦克风和热键
-        app.manage(EngineProc(Mutex::new(None)));
-        return;
-    }
+fn engine_cmd() -> Command {
     let root = project_root();
     let _ = std::fs::create_dir_all(root.join("outputs"));
     let mut cmd = Command::new(root.join(".venv/Scripts/python.exe"));
@@ -61,7 +56,51 @@ fn spawn_engine(app: &AppHandle) {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    app.manage(EngineProc(Mutex::new(cmd.spawn().ok())));
+    cmd
+}
+
+fn spawn_engine(app: &AppHandle) {
+    if engine_running() {
+        // 引擎已在跑（手动启动/pystray 壳），复用，避免双实例抢麦克风和热键
+        app.manage(EngineProc(Mutex::new(None)));
+        return;
+    }
+    app.manage(EngineProc(Mutex::new(engine_cmd().spawn().ok())));
+}
+
+/// 杀占用引擎端口的进程：venv python.exe 是启动器，真正持端口的是它的子进程，
+/// 只 kill 持有的 Child 句柄会留孤儿，必须按端口补刀。
+fn kill_engine_by_port() {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                "Get-NetTCPConnection -LocalPort 8765 -State Listen -ErrorAction SilentlyContinue \
+                 | Select-Object -ExpandProperty OwningProcess -Unique \
+                 | ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }",
+            ])
+            .creation_flags(0x0800_0000)
+            .status();
+    }
+}
+
+fn do_restart_engine(app: &AppHandle) -> Result<(), String> {
+    kill_engine(app);
+    kill_engine_by_port();
+    std::thread::sleep(Duration::from_millis(800)); // 等端口释放/进程退净
+    let child = engine_cmd().spawn().map_err(|e| e.to_string())?;
+    if let Some(state) = app.try_state::<EngineProc>() {
+        *state.0.lock().map_err(|e| e.to_string())? = Some(child);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn restart_engine(app: AppHandle) -> Result<(), String> {
+    do_restart_engine(&app)
 }
 
 fn kill_engine(app: &AppHandle) {
@@ -95,8 +134,9 @@ fn toggle_panel(app: &AppHandle, x: i32, y: i32) {
 }
 
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    let restart = MenuItemBuilder::with_id("restart", "重启引擎").build(app)?;
     let quit = MenuItemBuilder::with_id("quit", "退出").build(app)?;
-    let menu = MenuBuilder::new(app).items(&[&quit]).build()?;
+    let menu = MenuBuilder::new(app).items(&[&restart, &quit]).build()?;
     TrayIconBuilder::with_id("main")
         .icon(Image::from_bytes(include_bytes!("../icons/tray-loading.png"))?)
         .tooltip("大包 · 启动中…")
@@ -105,6 +145,11 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| {
             if event.id() == "quit" {
                 app.exit(0);
+            } else if event.id() == "restart" {
+                let app = app.clone();
+                std::thread::spawn(move || {
+                    let _ = do_restart_engine(&app); // 阻塞操作，别卡菜单线程
+                });
             }
         })
         .on_tray_icon_event(|tray, event| {
@@ -190,7 +235,8 @@ fn main() {
             set_tray_state,
             autostart_get,
             autostart_set,
-            open_log
+            open_log,
+            restart_engine
         ])
         .setup(|app| {
             spawn_engine(app.handle());

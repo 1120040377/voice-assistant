@@ -17,6 +17,21 @@ def _decimate(data: np.ndarray, ratio: int) -> np.ndarray:
     return data[:n].reshape(-1, ratio).mean(axis=1).astype(np.float32)
 
 
+class Chunk(np.ndarray):
+    """AGC 后的音频块；raw 属性携带同一块的原始（pre-AGC）信号。
+
+    是 ndarray 子类，所有把它当普通数组用的消费方（KWS/VAD/ASR/听写）无感；
+    回声消除（AEC）需要吃原始信号，从 .raw 取。
+    """
+    raw = None
+
+
+def _tag(agc_chunk: np.ndarray, raw: np.ndarray) -> "Chunk":
+    c = agc_chunk.view(Chunk)
+    c.raw = raw
+    return c
+
+
 class _AGC:
     """软件自动增益：原始通道绕过了驱动 DSP，也就没有了驱动的 AGC，这里补上。
     以滚动峰值为基准把信号拉到目标峰值，增益平滑变化避免呼吸声。"""
@@ -25,6 +40,7 @@ class _AGC:
         self.target = target_peak
         self.max_gain = max_gain
         self.rolling_peak = 0.02
+        self.gain = 1.0  # 最近一次应用的增益（叠话检测用它还原原始能量）
 
     def __call__(self, chunk: np.ndarray) -> np.ndarray:
         peak = float(np.abs(chunk).max()) if chunk.size else 0.0
@@ -34,6 +50,7 @@ class _AGC:
         else:
             self.rolling_peak = max(0.995 * self.rolling_peak, 1e-4)
         gain = min(self.max_gain, self.target / max(self.rolling_peak, 1e-4))
+        self.gain = gain
         return np.clip(chunk * gain, -1.0, 1.0)
 
 
@@ -94,13 +111,13 @@ class ChunkStream:
         # 块大小按采集率算；32ms@48k=1536 采样，降采样后正好 512 采样（silero 要求）
         chunk_samples = int(capture_sr * chunk_ms / 1000)
 
-        agc = _AGC()
+        agc = self._agc = _AGC()
 
         def callback(indata, _frames, _time, _status):
             mono = indata[:, 0].copy()
             if ratio > 1:
                 mono = _decimate(mono, ratio)
-            self.q.put(agc(mono))
+            self.q.put(_tag(agc(mono), mono))
 
         self.stream = sd.InputStream(
             samplerate=capture_sr,
@@ -111,6 +128,11 @@ class ChunkStream:
             callback=callback,
         )
         self.stream.start()
+
+    @property
+    def agc_gain(self) -> float:
+        """当前 AGC 增益；chunk 的 RMS 除以它可近似还原设备原始能量。"""
+        return self._agc.gain
 
     def get(self, timeout: float | None = None) -> np.ndarray | None:
         """取一块音频；带 timeout 时超时返回 None（供播报期间轮询 KWS 用）。"""

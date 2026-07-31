@@ -230,6 +230,7 @@
       <div class="card">
         <div class="set-row"><div class="set-label">开机自启</div><div class="switch" id="sw-auto" onclick="toggleAutostart()"></div></div>
         <div class="set-row"><div class="set-label">引擎日志<span>outputs/engine.log</span></div><span class="set-link" onclick="openLog()">打开</span></div>
+        <div class="set-row"><div class="set-label">重启引擎服务<span>改完 config.yaml 后点这里生效</span></div><span class="set-link" id="restart-link" onclick="restartEngine()">重启</span></div>
       </div>
       <p style="margin-top:14px;font-size:11px;color:var(--ink-3);line-height:1.7">
         参数修改请编辑 config.yaml 后重启引擎；面板内编辑后续版本支持。
@@ -421,6 +422,14 @@ async function toggleAutostart() {
   $("sw-auto").classList.toggle("on", on);
 }
 function openLog() { invoke("open_log"); }
+async function restartEngine() {
+  const el = $("restart-link");
+  if (el.textContent !== "重启") return;   // 防连点
+  el.textContent = "重启中…";
+  try { await invoke("restart_engine"); } catch (e) {}
+  // 引擎重新加载模型约 15~20s，WS 自动重连后状态条会先显示"启动中"
+  setTimeout(() => { el.textContent = "重启"; }, 5000);
+}
 
 setState("loading");
 invoke("autostart_get").then(v => $("sw-auto").classList.toggle("on", !!v)).catch(() => {});

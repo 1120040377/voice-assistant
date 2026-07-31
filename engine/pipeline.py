@@ -156,6 +156,13 @@ class ResponsePipeline:
             or self.player.is_active()
         )
 
+    def pause(self):
+        """暂停出声（叠话候选判定期间用），LLM/TTS 继续在后台推进。"""
+        self.player.pause()
+
+    def resume(self):
+        self.player.resume()
+
     def cancel(self):
         """barge-in：停播放、停合成、通知 LLM 线程收尾。"""
         self._cancel.set()

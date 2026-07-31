@@ -8,9 +8,9 @@ pipeline 无感切换。SDK 是 asyncio 接口，这里在独立线程常驻一�
 否则会静默切成 API 按量付费。
 """
 import asyncio
-import os
 import queue
 import threading
+import time
 from pathlib import Path
 from typing import Iterator
 
@@ -75,6 +75,12 @@ class ClaudeBrain:
         self._permission_mode = ccfg.get("permission_mode", "acceptEdits")
         self._allowed_tools = ccfg.get("allowed_tools", _DEFAULT_ALLOWED_TOOLS)
         self._model = ccfg.get("model")  # None = CLI 默认
+        self._mcp_servers = ccfg.get("mcp_servers", {})
+        # 会话膨胀控制：闲置/轮数超限后下一问重开会话（0 = 关闭该策略）
+        self._idle_reset_s = ccfg.get("session_idle_reset_min", 30) * 60
+        self._session_max_asks = ccfg.get("session_max_asks", 40)
+        self._ask_count = 0
+        self._last_ask_ts = None
 
         self._client = None
         self._connect_lock = asyncio.Lock()
@@ -103,6 +109,7 @@ class ClaudeBrain:
             allowed_tools=self._allowed_tools,
             max_turns=self._max_turns,
             model=self._model,
+            mcp_servers=self._mcp_servers,
         )
 
     async def _ensure_client(self):
@@ -170,16 +177,40 @@ class ClaudeBrain:
                     self._drop_client(), self._loop
                 ).result(timeout=10)
 
+    def _maybe_rotate(self):
+        """闲置超时或轮数达上限：重开会话，防上下文膨胀拖慢响应。"""
+        now = time.monotonic()
+        stale = (
+            self._idle_reset_s > 0
+            and self._last_ask_ts is not None
+            and now - self._last_ask_ts > self._idle_reset_s
+        )
+        full = 0 < self._session_max_asks <= self._ask_count
+        if stale or full:
+            print(f"  [Claude] 会话重开（{'闲置超时' if stale else '轮数达上限'}）")
+            self._interrupted = False
+            self._ask_count = 0
+            try:
+                asyncio.run_coroutine_threadsafe(
+                    self._drop_client(), self._loop
+                ).result(timeout=10)
+            except Exception:
+                pass
+            asyncio.run_coroutine_threadsafe(self._ensure_client(), self._loop)
+        self._last_ask_ts = now
+        self._ask_count += 1
+
     def ask_stream(self, user_text: str) -> Iterator[tuple[str, str]]:
         """流式回答：先产出 ("style", 语气)，随后多次 ("text", 增量)。
 
         下游 close() 本生成器即打断（会向 CLI 发 interrupt），
         下一轮提问自动附带"被打断"提示，追问能接上。
         """
+        self._await_previous()
+        self._maybe_rotate()
         if self._interrupted:
             user_text = "（提示：你上一条回复被我中途打断了）" + user_text
             self._interrupted = False
-        self._await_previous()
         q: "queue.Queue" = queue.Queue()
         self._last_fut = asyncio.run_coroutine_threadsafe(
             self._produce(user_text, q), self._loop
@@ -241,5 +272,7 @@ class ClaudeBrain:
     def reset(self):
         """重开会话（清空上下文）。常驻久了上下文膨胀变慢时可调。"""
         self._interrupted = False
+        self._ask_count = 0
+        self._last_ask_ts = None
         asyncio.run_coroutine_threadsafe(self._drop_client(), self._loop)
         asyncio.run_coroutine_threadsafe(self._ensure_client(), self._loop)
