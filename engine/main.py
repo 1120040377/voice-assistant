@@ -19,7 +19,7 @@ import numpy as np
 
 from engine.audio.capture import Recorder
 from engine.audio.playback import Player
-from engine.brain.agent import Agent
+from engine.brain import create_brain
 from engine.config import load_config, require_api_key
 from engine.tts import create_tts
 
@@ -35,7 +35,7 @@ def make_beep(sample_rate: int = 24000) -> np.ndarray:
 class Assistant:
     def __init__(self):
         self.cfg = load_config()
-        require_api_key()
+        require_api_key(self.cfg)
         # 状态服务先起：外壳一启动就能连上、显示"加载中"
         from engine.server import EventBus, start_server
 
@@ -55,7 +55,7 @@ class Assistant:
 
         self.asr = Recognizer(self.cfg["asr"]["model"])
         self.tts = create_tts(self.cfg)
-        self.agent = Agent(self.cfg)
+        self.agent = create_brain(self.cfg)
         self.recorder = Recorder(
             self.cfg["audio"]["sample_rate"],
             device=self.cfg["audio"]["input_device"],

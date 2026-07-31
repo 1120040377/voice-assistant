@@ -1,7 +1,9 @@
 # voice-assistant
 
-中文语音助手：唤醒词 → 语音识别 → Claude 查询/整理 → 情绪化语音播报。
-本地开源模型（SenseVoice / CosyVoice 2 / sherpa-onnx / silero-vad）+ 远端 LLM（Claude API）。
+中文语音助手：唤醒词 → 语音识别 → Claude 对话/干活 → 情绪化语音播报。
+本地开源模型（SenseVoice / CosyVoice 2 / sherpa-onnx / silero-vad）+
+大脑走 Claude Agent SDK 常驻会话（claude CLI 订阅登录态，可查网/读文件/操作电脑），
+DeepSeek 作备胎（config.yaml `llm.provider` 切换）。
 
 ## 安装（Windows）
 
@@ -13,7 +15,8 @@ uv pip install -r requirements.txt
 git clone --recursive https://github.com/FunAudioLLM/CosyVoice.git
 uv pip install -r requirements-cosyvoice.txt
 python scripts/download_models.py
-copy .env.example .env   # 填入 ANTHROPIC_API_KEY
+claude /login                            # 大脑走 claude CLI 订阅登录态（须先装 Claude Code）
+copy .env.example .env                   # 可选：备胎 DeepSeek 才需要填 key
 ```
 
 macOS 相同，torch 装默认 index（自带 MPS）。
@@ -37,7 +40,7 @@ macOS 相同，torch 装默认 index（自带 MPS）。
 engine/          核心引擎（常驻进程）
   main.py        状态机主循环
   asr/           SenseVoice 识别
-  brain/         Claude tool-use（web_search 查询 + 汇报生成 + 语气指令）
+  brain/         大脑：claude_brain（Agent SDK 常驻会话）/ agent（DeepSeek 备胎）
   tts/           CosyVoice 2（instruct 情绪合成），可替换后端
   audio/         采集/播放
   vad.py         silero-vad 断句（阶段2）

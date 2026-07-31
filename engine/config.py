@@ -21,7 +21,10 @@ def load_config() -> dict:
     return cfg
 
 
-def require_api_key() -> str:
+def require_api_key(cfg: dict | None = None) -> str:
+    # provider=claude 走 claude CLI 的订阅登录态，不需要 API key
+    if cfg is not None and cfg.get("llm", {}).get("provider", "deepseek") == "claude":
+        return ""
     key = os.environ.get("DEEPSEEK_API_KEY", "")
     if not key:
         raise RuntimeError(

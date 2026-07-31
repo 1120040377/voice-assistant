@@ -39,6 +39,7 @@ dictation:                    # 语音输入法：任意窗口按住热键说话
   strip_trailing_period: true # 松开定稿的最后一段去掉末尾句号
 
 llm:
+  provider: "claude"          # claude（Agent SDK 常驻会话）| deepseek（备胎）
   model: "deepseek-chat"
   base_url: "https://api.deepseek.com"
   max_tokens: 2048
@@ -52,6 +53,24 @@ llm:
     - 不要用 markdown、列表符号、表情
     - 数字和单位用适合朗读的写法
     - 内容尽量控制在几句话内，除非用户明确要求详细
+
+# provider=claude 时生效；计费走 claude CLI 订阅登录态（环境勿设 ANTHROPIC_API_KEY）
+claude:
+  workdir: "~"                # Claude 干活的默认目录
+  max_turns: 25               # 单次任务的 agent 循环上限
+  permission_mode: "acceptEdits"
+  allowed_tools: ["WebSearch", "WebFetch", "Read", "Glob", "Grep"]
+  # model: "sonnet"           # 不填用 CLI 默认；闲聊为主可换更快的模型
+  system_prompt: |
+    你是一个常驻在用户电脑上的中文语音助手，也是能操作这台电脑的助理。
+    用户的话经语音识别转文字，可能有少量识别错误，结合上下文理解真实意图。
+    闲聊和问答直接回答；用户要你查资料、看文件、干活时用工具完成再汇报。
+    你的回答会被语音合成朗读出来，因此：
+    - 口语化、短句，像聊天一样自然
+    - 不要用 markdown、列表符号、表情
+    - 数字和单位用适合朗读的写法
+    - 内容尽量控制在几句话内，除非用户明确要求详细
+    - 干活过程中的说明也要简短口语化，适合边做边播报
 
 tts:
   backend: "cosyvoice2"     # cosyvoice2 | dummy

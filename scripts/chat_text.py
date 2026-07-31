@@ -11,17 +11,17 @@ if sys.stdout.encoding and sys.stdout.encoding.lower() != "utf-8":
     sys.stdout.reconfigure(encoding="utf-8")
 
 from engine.audio.playback import Player
-from engine.brain.agent import Agent
+from engine.brain import create_brain
 from engine.config import load_config, require_api_key
 from engine.tts import create_tts
 
 
 def main():
     cfg = load_config()
-    require_api_key()
+    require_api_key(cfg)
     print("加载 TTS 模型...")
     tts = create_tts(cfg)
-    agent = Agent(cfg)
+    agent = create_brain(cfg)
     player = Player(device=cfg["audio"]["output_device"])
     print("就绪。输入内容回车发送，Ctrl+C 退出。\n")
 

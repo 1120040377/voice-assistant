@@ -9,6 +9,7 @@ numpy
 pyyaml
 python-dotenv
 openai
+claude-agent-sdk   # provider=claude：常驻会话大脑，走 claude CLI 订阅登录态
 ddgs
 silero-vad
 sherpa-onnx
