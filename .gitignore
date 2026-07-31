@@ -1,0 +1,43 @@
+# ---- Python ----
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ---- 密钥与本地配置 ----
+.env
+.env.*
+!.env.example
+config.local.yaml
+
+# ---- 模型与运行时产物 ----
+models/
+outputs/
+logs/
+*.log
+CosyVoice/
+
+# ---- 音频：默认忽略，仅保留仓库内示例素材 ----
+*.wav
+!assets/*.wav
+assets/ack_cache/
+
+# ---- Rust / Tauri ----
+shell-tauri/src-tauri/target/
+shell-tauri/src-tauri/gen/schemas/
+target/
+
+# ---- Node（Tauri 前端如后续引入构建工具）----
+node_modules/
+dist/
+
+# ---- 编辑器与系统 ----
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

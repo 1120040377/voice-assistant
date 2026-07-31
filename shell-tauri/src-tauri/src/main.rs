@@ -1,0 +1,212 @@
+// 大包 · Tauri 托盘外壳
+// 职责：托盘图标(状态六色) + 无边框面板(左键弹出/失焦收起) + 拉起引擎子进程 + 自启注册
+// 数据面(状态/对话/命令)全在前端走引擎 WebSocket，Rust 只管窗口/托盘/进程。
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use std::fs::OpenOptions;
+use std::path::PathBuf;
+use std::process::{Child, Command};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use tauri::{
+    image::Image,
+    menu::{MenuBuilder, MenuItemBuilder},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Manager, PhysicalPosition, WindowEvent,
+};
+
+struct EngineProc(Mutex<Option<Child>>);
+
+/// 项目根 = shell-tauri/src-tauri 的上两级（本机个人部署，编译期定位足够）
+fn project_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("project root")
+        .to_path_buf()
+}
+
+fn engine_running() -> bool {
+    std::net::TcpStream::connect_timeout(
+        &"127.0.0.1:8765".parse().unwrap(),
+        Duration::from_millis(300),
+    )
+    .is_ok()
+}
+
+fn spawn_engine(app: &AppHandle) {
+    if engine_running() {
+        // 引擎已在跑（手动启动/pystray 壳），复用，避免双实例抢麦克风和热键
+        app.manage(EngineProc(Mutex::new(None)));
+        return;
+    }
+    let root = project_root();
+    let _ = std::fs::create_dir_all(root.join("outputs"));
+    let mut cmd = Command::new(root.join(".venv/Scripts/python.exe"));
+    cmd.args(["-m", "engine.main"])
+        .current_dir(&root)
+        .env("PYTHONUTF8", "1"); // 全部流强制 UTF-8，日志文件不混编码
+    if let Ok(log) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(root.join("outputs/engine.log"))
+    {
+        if let Ok(err) = log.try_clone() {
+            cmd.stdout(log).stderr(err);
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    app.manage(EngineProc(Mutex::new(cmd.spawn().ok())));
+}
+
+fn kill_engine(app: &AppHandle) {
+    if let Some(state) = app.try_state::<EngineProc>() {
+        if let Ok(mut guard) = state.0.lock() {
+            if let Some(child) = guard.as_mut() {
+                let _ = child.kill();
+            }
+        }
+    }
+}
+
+fn toggle_panel(app: &AppHandle, x: i32, y: i32) {
+    let Some(w) = app.get_webview_window("panel") else {
+        return;
+    };
+    if w.is_visible().unwrap_or(false) {
+        let _ = w.hide();
+        return;
+    }
+    // 右缘对齐托盘点击点、底缘在任务栏上方（物理像素）
+    let (pw, ph) = w
+        .outer_size()
+        .map(|s| (s.width as i32, s.height as i32))
+        .unwrap_or((400, 620));
+    let px = (x - pw + 20).max(8);
+    let py = (y - ph - 12).max(8);
+    let _ = w.set_position(PhysicalPosition::new(px, py));
+    let _ = w.show();
+    let _ = w.set_focus();
+}
+
+fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    let quit = MenuItemBuilder::with_id("quit", "退出").build(app)?;
+    let menu = MenuBuilder::new(app).items(&[&quit]).build()?;
+    TrayIconBuilder::with_id("main")
+        .icon(Image::from_bytes(include_bytes!("../icons/tray-loading.png"))?)
+        .tooltip("大包 · 启动中…")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| {
+            if event.id() == "quit" {
+                app.exit(0);
+            }
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                position,
+                ..
+            } = event
+            {
+                toggle_panel(tray.app_handle(), position.x as i32, position.y as i32);
+            }
+        })
+        .build(app)?;
+    Ok(())
+}
+
+#[tauri::command]
+fn set_tray_state(app: AppHandle, state: String) {
+    let (bytes, label): (&[u8], &str) = match state.as_str() {
+        "idle" => (include_bytes!("../icons/tray-idle.png"), "待机"),
+        "paused" => (include_bytes!("../icons/tray-paused.png"), "唤醒词已暂停"),
+        "listening" => (include_bytes!("../icons/tray-listening.png"), "聆听中"),
+        "speaking" => (include_bytes!("../icons/tray-speaking.png"), "播报中"),
+        "dictation" => (include_bytes!("../icons/tray-dictation.png"), "听写中"),
+        _ => (include_bytes!("../icons/tray-loading.png"), "启动中…"),
+    };
+    if let Some(tray) = app.tray_by_id("main") {
+        if let Ok(img) = Image::from_bytes(bytes) {
+            let _ = tray.set_icon(Some(img));
+        }
+        let _ = tray.set_tooltip(Some(format!("大包 · {label}")));
+    }
+}
+
+const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+const APP_NAME: &str = "VoiceAssistant";
+
+#[tauri::command]
+fn autostart_get() -> bool {
+    #[cfg(windows)]
+    {
+        use winreg::enums::HKEY_CURRENT_USER;
+        use winreg::RegKey;
+        return RegKey::predef(HKEY_CURRENT_USER)
+            .open_subkey(RUN_KEY)
+            .and_then(|k| k.get_value::<String, _>(APP_NAME))
+            .is_ok();
+    }
+    #[allow(unreachable_code)]
+    false
+}
+
+#[tauri::command]
+fn autostart_set(enable: bool) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use winreg::enums::{HKEY_CURRENT_USER, KEY_SET_VALUE};
+        use winreg::RegKey;
+        let key = RegKey::predef(HKEY_CURRENT_USER)
+            .open_subkey_with_flags(RUN_KEY, KEY_SET_VALUE)
+            .map_err(|e| e.to_string())?;
+        if enable {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            key.set_value(APP_NAME, &format!("\"{}\"", exe.display()))
+                .map_err(|e| e.to_string())?;
+        } else {
+            let _ = key.delete_value(APP_NAME);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn open_log() {
+    let log = project_root().join("outputs/engine.log");
+    let _ = Command::new("notepad.exe").arg(log).spawn();
+}
+
+fn main() {
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            set_tray_state,
+            autostart_get,
+            autostart_set,
+            open_log
+        ])
+        .setup(|app| {
+            spawn_engine(app.handle());
+            build_tray(app.handle())?;
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::Focused(false) = event {
+                let _ = window.hide(); // 失焦收起
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("tauri build failed")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                kill_engine(app);
+            }
+        });
+}

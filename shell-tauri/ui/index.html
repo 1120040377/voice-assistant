@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>大包</title>
+<!--
+  Tauri 面板前端（零构建，静态文件即 frontendDist）
+  数据通道：ws://127.0.0.1:8765/ws
+    收 → state / user_text / reply_style / reply_delta / reply_done / dictation_text
+    发 → {"cmd":"set","key":"wake_enabled"|"dictation_enabled","value":bool}
+  Tauri invoke → set_tray_state / autostart_get / autostart_set / open_log
+  设计对照：design/shell-overview-v1.html（tokens 同源）
+-->
+<style>
+  :root {
+    --panel: #16191f; --raised: #1d212a; --hover: #232834;
+    --border: #2a303b; --border-soft: #21262f;
+    --ink: #e7eaf0; --ink-2: #9aa3b2; --ink-3: #5d6675;
+    --c-idle: #58a6ff; --c-listening: #3fd68f; --c-speaking: #f2b83b;
+    --c-dictation: #ff5d64; --c-paused: #6e7681; --c-loading: #8b93a1;
+    --mono: "Cascadia Mono", "JetBrains Mono", Consolas, monospace;
+    --cn: "Microsoft YaHei UI", "PingFang SC", sans-serif;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; background: transparent; }
+  body { font-family: var(--cn); color: var(--ink); font-size: 13px; overflow: hidden; }
+
+  #panel {
+    width: 100%; height: 100%;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+
+  #hd {
+    display: flex; align-items: center; gap: 10px;
+    padding: 12px 14px 10px;
+    border-bottom: 1px solid var(--border-soft);
+  }
+  #brand { display: flex; align-items: baseline; gap: 7px; }
+  #brand b { font-size: 15px; font-weight: 600; }
+  #brand span { font-family: var(--mono); font-size: 10px; color: var(--ink-3); }
+  #capsule {
+    margin-left: auto;
+    display: flex; align-items: center; gap: 7px;
+    padding: 4px 10px 4px 8px;
+    background: var(--raised); border: 1px solid var(--border-soft);
+    border-radius: 999px; font-size: 11.5px; color: var(--ink-2); white-space: nowrap;
+  }
+  #dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--c-loading); }
+  .breathing { animation: breathe 2.2s ease-in-out infinite; }
+  @keyframes breathe { 0%,100% { opacity: .45; } 50% { opacity: 1; } }
+  #cap-eq { display: none; align-items: flex-end; gap: 2px; height: 10px; }
+  #cap-eq i { width: 2.5px; background: currentColor; border-radius: 1px; animation: eq .9s ease-in-out infinite; }
+  #cap-eq i:nth-child(1) { height: 40%; } #cap-eq i:nth-child(2) { height: 90%; animation-delay: .18s; }
+  #cap-eq i:nth-child(3) { height: 60%; animation-delay: .36s; } #cap-eq i:nth-child(4) { height: 80%; animation-delay: .1s; }
+  @keyframes eq { 0%,100% { transform: scaleY(.35); } 50% { transform: scaleY(1); } }
+
+  #body { flex: 1; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #333a46 transparent; }
+
+  .empty {
+    text-align: center; color: var(--ink-3); padding: 120px 40px 0; line-height: 2.1;
+  }
+  .empty b { color: var(--ink-2); font-weight: 500; }
+  .empty kbd {
+    font-family: var(--mono); font-size: 10.5px; color: var(--ink-2);
+    background: #262c37; border: 1px solid #39404d; border-bottom-width: 2px;
+    border-radius: 5px; padding: 2px 7px;
+  }
+
+  .msg { padding: 9px 16px 2px; display: flex; gap: 10px; }
+  .who {
+    flex: none; width: 26px; height: 26px; border-radius: 7px;
+    font-size: 11.5px; display: flex; align-items: center; justify-content: center; margin-top: 1px;
+  }
+  .who.u { background: #262c37; color: var(--ink-2); }
+  .who.a { background: #1e3a5c; color: #8ec2ff; }
+  .m-main { flex: 1; min-width: 0; }
+  .m-meta { display: flex; align-items: baseline; gap: 8px; margin-bottom: 3px; }
+  .m-name { font-size: 11.5px; color: var(--ink-2); }
+  .m-time { font-family: var(--mono); font-size: 10px; color: var(--ink-3); }
+  .m-style {
+    font-size: 10px; color: var(--c-speaking); border: 1px solid #f2b83b33;
+    padding: 0 5px; border-radius: 4px; line-height: 15px;
+  }
+  .m-text { line-height: 1.65; overflow-wrap: break-word; }
+  .m-text.pending { color: var(--ink-2); }
+  .cursor { display: inline-block; width: 7px; height: 14px; background: var(--c-speaking);
+    vertical-align: -2px; margin-left: 2px; animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  .event {
+    display: flex; align-items: center; gap: 8px; padding: 7px 16px 0 52px;
+    font-size: 10.5px; color: var(--ink-3); font-family: var(--mono);
+  }
+  .event::before { content: ""; width: 14px; height: 1px; background: var(--border); }
+  .live-eq { display: inline-flex; align-items: flex-end; gap: 2.5px; height: 12px; margin-right: 8px; }
+  .live-eq i { width: 3px; background: var(--c-listening); border-radius: 1.5px; animation: eq .8s ease-in-out infinite; }
+  .live-eq i:nth-child(1) { height: 50%; } .live-eq i:nth-child(2) { height: 100%; animation-delay: .15s; }
+  .live-eq i:nth-child(3) { height: 70%; animation-delay: .3s; } .live-eq i:nth-child(4) { height: 90%; animation-delay: .08s; }
+  .live-eq i:nth-child(5) { height: 55%; animation-delay: .22s; }
+
+  #dict-strip {
+    display: none; margin: 10px 14px; padding: 10px 12px;
+    background: #241a1c; border: 1px solid #ff5d6440; border-radius: 8px;
+  }
+  #dict-strip .ds-hd { display: flex; align-items: center; gap: 7px; font-size: 11px; color: var(--c-dictation); margin-bottom: 4px; }
+  #dict-strip .ds-hd i { width: 7px; height: 7px; border-radius: 50%; background: var(--c-dictation); }
+  #dict-strip .ds-meta { font-family: var(--mono); font-size: 10px; color: var(--ink-3); }
+
+  #loadview { display: none; padding: 26px 22px; }
+  #loadview h3 { font-size: 13px; font-weight: 600; color: var(--ink-2); margin-bottom: 14px; }
+  #loadview p { color: var(--ink-3); font-size: 12px; line-height: 1.8; }
+  .ld-bar { margin-top: 16px; height: 3px; background: var(--raised); border-radius: 2px; overflow: hidden; }
+  .ld-bar i { display: block; height: 100%; width: 60%; background: var(--c-loading); border-radius: 2px; animation: load 1.6s ease-in-out infinite; }
+  @keyframes load { 0% { margin-left: -60%; } 100% { margin-left: 100%; } }
+
+  .pg { display: none; padding: 16px; }
+  .pg h3 { font-size: 11px; font-weight: 600; color: var(--ink-3); letter-spacing: .1em; margin: 14px 0 8px; }
+  .pg h3:first-child { margin-top: 0; }
+  .card { background: var(--raised); border: 1px solid var(--border-soft); border-radius: 8px; }
+  .hk-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; }
+  .hk-row + .hk-row { border-top: 1px solid var(--border-soft); }
+  kbd {
+    font-family: var(--mono); font-size: 10.5px; color: var(--ink);
+    background: #262c37; border: 1px solid #39404d; border-bottom-width: 2px;
+    border-radius: 5px; padding: 2px 7px; white-space: nowrap;
+  }
+  .hk-desc { color: var(--ink-2); font-size: 12px; }
+  .seg { display: flex; gap: 10px; padding: 9px 12px; align-items: baseline; }
+  .seg + .seg { border-top: 1px solid var(--border-soft); }
+  .seg-time { font-family: var(--mono); font-size: 10px; color: var(--ink-3); flex: none; }
+  .seg-text { flex: 1; color: var(--ink-2); line-height: 1.55; font-size: 12.5px; overflow-wrap: anywhere; }
+  .seg-copy { font-size: 10.5px; color: var(--ink-3); cursor: pointer; border: none; background: none; font-family: var(--cn); }
+  .seg-copy:hover { color: var(--c-idle); }
+  #seg-empty { padding: 14px 12px; color: var(--ink-3); font-size: 12px; }
+
+  .set-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; }
+  .set-row + .set-row { border-top: 1px solid var(--border-soft); }
+  .set-label { flex: 1; font-size: 12.5px; }
+  .set-label span { display: block; font-family: var(--mono); font-size: 10px; color: var(--ink-3); margin-top: 2px; }
+  .set-val { font-family: var(--mono); font-size: 11.5px; color: var(--ink-2); }
+  .set-link { font-size: 12px; color: var(--c-idle); cursor: pointer; }
+  .switch {
+    width: 34px; height: 19px; border-radius: 10px; background: #2c323d;
+    position: relative; cursor: pointer; transition: background .15s; flex: none;
+  }
+  .switch::after {
+    content: ""; position: absolute; top: 2.5px; left: 3px;
+    width: 14px; height: 14px; border-radius: 50%; background: var(--ink-2);
+    transition: left .15s, background .15s;
+  }
+  .switch.on { background: #1e4f38; }
+  .switch.on::after { left: 17px; background: var(--c-listening); }
+
+  #ft { border-top: 1px solid var(--border-soft); padding: 9px 14px; display: flex; align-items: center; gap: 14px; }
+  .ft-toggle { display: flex; align-items: center; gap: 7px; font-size: 11.5px; color: var(--ink-2); }
+  #ft-hint { margin-left: auto; font-family: var(--mono); font-size: 10px; color: var(--ink-3); text-align: right; line-height: 1.5; }
+
+  #tabs { display: flex; border-top: 1px solid var(--border-soft); }
+  .tab {
+    flex: 1; padding: 9px 0; text-align: center; font-size: 11.5px;
+    color: var(--ink-3); cursor: pointer; border: none; background: none; font-family: var(--cn);
+    border-top: 2px solid transparent; margin-top: -1px;
+  }
+  .tab:hover { color: var(--ink-2); }
+  .tab.active { color: var(--ink); border-top-color: var(--c-idle); }
+
+  #offline {
+    display: none; padding: 6px 14px; font-size: 11px; color: var(--c-speaking);
+    background: #2a2214; border-bottom: 1px solid #f2b83b22;
+  }
+</style>
+</head>
+<body>
+<div id="panel">
+  <div id="hd" data-tauri-drag-region>
+    <div id="brand" data-tauri-drag-region><b>大包</b><span>voice-assistant</span></div>
+    <div id="capsule">
+      <span id="dot" class="breathing"></span>
+      <span id="cap-eq"><i></i><i></i><i></i><i></i></span>
+      <span id="cap-text">连接引擎中…</span>
+    </div>
+  </div>
+  <div id="offline">引擎未连接——托盘外壳会自动拉起引擎，稍等或查看日志</div>
+
+  <div id="body">
+    <div id="loadview">
+      <h3>引擎启动中</h3>
+      <p>正在加载唤醒词 / 语音识别 / 语音合成模型，首次启动约需半分钟。</p>
+      <div class="ld-bar"><i></i></div>
+    </div>
+
+    <div id="pg-chat">
+      <div class="empty" id="chat-empty">
+        <b>喊「大包大包」开始对话</b><br>
+        或在任意窗口按住 <kbd>CapsLock</kbd> 语音输入
+      </div>
+      <div id="stream"></div>
+      <div id="dict-strip">
+        <div class="ds-hd"><i class="breathing"></i><span id="ds-title">听写中</span></div>
+        <div class="ds-meta" id="ds-meta">停顿 0.5s 自动上屏</div>
+      </div>
+    </div>
+
+    <div class="pg" id="pg-dict">
+      <h3>快捷键</h3>
+      <div class="card">
+        <div class="hk-row"><kbd>按住 CapsLock</kbd><span class="hk-desc">说话，松开或停顿上屏</span></div>
+        <div class="hk-row"><kbd>双击 CapsLock</kbd><span class="hk-desc">锁定长听写，再按一次退出</span></div>
+        <div class="hk-row"><kbd>短按 CapsLock</kbd><span class="hk-desc">保持原大小写切换功能</span></div>
+      </div>
+      <h3>最近上屏（本次运行）</h3>
+      <div class="card" id="seg-list"><div id="seg-empty">还没有听写记录</div></div>
+    </div>
+
+    <div class="pg" id="pg-set">
+      <h3>唤醒</h3>
+      <div class="card">
+        <div class="set-row"><div class="set-label">唤醒词<span>wakeword.keywords</span></div><span class="set-val">大包大包</span></div>
+        <div class="set-row"><div class="set-label">灵敏度<span>threshold / barge_in</span></div><span class="set-val">0.25 / 0.12</span></div>
+      </div>
+      <h3>听写</h3>
+      <div class="card">
+        <div class="set-row"><div class="set-label">热键<span>dictation.hotkey</span></div><span class="set-val">CapsLock</span></div>
+        <div class="set-row"><div class="set-label">断句停顿<span>min_silence_ms</span></div><span class="set-val">500ms</span></div>
+        <div class="set-row"><div class="set-label">双击窗口<span>double_tap_ms</span></div><span class="set-val">400ms</span></div>
+      </div>
+      <h3>通用</h3>
+      <div class="card">
+        <div class="set-row"><div class="set-label">开机自启</div><div class="switch" id="sw-auto" onclick="toggleAutostart()"></div></div>
+        <div class="set-row"><div class="set-label">引擎日志<span>outputs/engine.log</span></div><span class="set-link" onclick="openLog()">打开</span></div>
+      </div>
+      <p style="margin-top:14px;font-size:11px;color:var(--ink-3);line-height:1.7">
+        参数修改请编辑 config.yaml 后重启引擎；面板内编辑后续版本支持。
+      </p>
+    </div>
+  </div>
+
+  <div id="ft">
+    <div class="ft-toggle"><div class="switch on" id="sw-wake" onclick="toggleKey('wake_enabled', this)"></div>唤醒词</div>
+    <div class="ft-toggle"><div class="switch on" id="sw-dict" onclick="toggleKey('dictation_enabled', this)"></div>听写</div>
+    <div id="ft-hint">按住 CapsLock 听写<br>双击锁定</div>
+  </div>
+  <div id="tabs">
+    <button class="tab active" data-pg="chat" onclick="nav('chat')">对话</button>
+    <button class="tab" data-pg="dict" onclick="nav('dict')">听写</button>
+    <button class="tab" data-pg="set" onclick="nav('set')">设置</button>
+  </div>
+</div>
+
+<script>
+"use strict";
+const WS_URL = "ws://127.0.0.1:8765/ws";
+const STATES = {
+  loading:   { hex: "#8b93a1", text: "启动中…",             eq: false, breathe: true  },
+  idle:      { hex: "#58a6ff", text: "待机 · 喊「大包大包」", eq: false, breathe: true  },
+  paused:    { hex: "#6e7681", text: "唤醒词已暂停",         eq: false, breathe: false },
+  listening: { hex: "#3fd68f", text: "在听，你说",           eq: true,  breathe: false },
+  speaking:  { hex: "#f2b83b", text: "播报中",               eq: true,  breathe: false },
+  dictation: { hex: "#ff5d64", text: "听写中",               eq: false, breathe: true  },
+};
+const invoke = window.__TAURI__ ? window.__TAURI__.core.invoke : async () => {};
+
+let ws = null, state = null, curPg = "chat";
+let replyEl = null;          // 正在流式渲染的回复气泡
+let pendingStyle = null;     // reply_style 先于 reply_delta 到达
+let liveRow = null;          // 聆听中的占位行
+let dictCount = 0;           // 本次听写会话已上屏段数
+
+const $ = id => document.getElementById(id);
+const now = () => new Date().toTimeString().slice(0, 5);
+
+function connect() {
+  ws = new WebSocket(WS_URL);
+  ws.onopen = () => { $("offline").style.display = "none"; };
+  ws.onmessage = e => handle(JSON.parse(e.data));
+  ws.onclose = () => {
+    ws = null;
+    $("offline").style.display = "block";
+    setState("loading");
+    setTimeout(connect, 2000);
+  };
+  ws.onerror = () => ws && ws.close();
+}
+
+function handle(ev) {
+  if (ev.type === "state") setState(ev.state);
+  else if (ev.type === "user_text") addUser(ev.text);
+  else if (ev.type === "reply_style") pendingStyle = ev.style;
+  else if (ev.type === "reply_delta") addReplyDelta(ev.text);
+  else if (ev.type === "reply_done") finishReply(ev.interrupted);
+  else if (ev.type === "dictation_text") addDictation(ev.text);
+}
+
+function setState(s) {
+  if (!STATES[s]) return;
+  const prev = state;
+  state = s;
+  const st = STATES[s];
+  const dot = $("dot");
+  dot.style.background = st.hex;
+  dot.classList.toggle("breathing", st.breathe);
+  $("cap-text").textContent = st.text;
+  const eq = $("cap-eq");
+  eq.style.display = st.eq ? "flex" : "none";
+  eq.style.color = st.hex;
+  invoke("set_tray_state", { state: s });
+
+  $("loadview").style.display = s === "loading" ? "block" : "none";
+  if (curPg === "chat") $("pg-chat").style.display = s === "loading" ? "none" : "block";
+  $("sw-wake").classList.toggle("on", s !== "paused");
+
+  if (s === "listening") showLiveRow();
+  else removeLiveRow();
+
+  if (s === "dictation") { dictCount = 0; updateDictStrip(); $("dict-strip").style.display = "block"; }
+  else $("dict-strip").style.display = "none";
+
+  if (prev === "speaking" && s !== "speaking") finishReply(false);
+  scrollBottom();
+}
+
+/* ── 对话流 ── */
+function scrollBottom() { const b = $("body"); b.scrollTop = b.scrollHeight; }
+function hideEmpty() { $("chat-empty").style.display = "none"; }
+
+function addUser(text) {
+  hideEmpty(); removeLiveRow();
+  const el = document.createElement("div");
+  el.className = "msg";
+  el.innerHTML = `<div class="who u">你</div><div class="m-main">
+    <div class="m-meta"><span class="m-name">你</span><span class="m-time">${now()}</span></div>
+    <div class="m-text"></div></div>`;
+  el.querySelector(".m-text").textContent = text;
+  $("stream").appendChild(el);
+  scrollBottom();
+}
+
+function addReplyDelta(text) {
+  hideEmpty();
+  if (!replyEl) {
+    replyEl = document.createElement("div");
+    replyEl.className = "msg";
+    const style = pendingStyle ? `<span class="m-style"></span>` : "";
+    replyEl.innerHTML = `<div class="who a">包</div><div class="m-main">
+      <div class="m-meta"><span class="m-name">大包</span><span class="m-time">${now()}</span>${style}</div>
+      <div class="m-text"><span class="r-text"></span><span class="cursor"></span></div></div>`;
+    if (pendingStyle) replyEl.querySelector(".m-style").textContent = pendingStyle;
+    $("stream").appendChild(replyEl);
+  }
+  replyEl.querySelector(".r-text").textContent += text;
+  scrollBottom();
+}
+
+function finishReply(interrupted) {
+  if (!replyEl) { pendingStyle = null; return; }
+  const c = replyEl.querySelector(".cursor");
+  if (c) c.remove();
+  replyEl = null;
+  pendingStyle = null;
+  if (interrupted) {
+    const el = document.createElement("div");
+    el.className = "event";
+    el.textContent = `${now()} 播报被打断`;
+    $("stream").appendChild(el);
+  }
+  scrollBottom();
+}
+
+function showLiveRow() {
+  if (liveRow) return;
+  hideEmpty();
+  liveRow = document.createElement("div");
+  liveRow.className = "msg";
+  liveRow.innerHTML = `<div class="who u">你</div><div class="m-main">
+    <div class="m-meta"><span class="m-name">你</span><span class="m-time">现在</span></div>
+    <div class="m-text pending"><span class="live-eq"><i></i><i></i><i></i><i></i><i></i></span>在听…</div></div>`;
+  $("stream").appendChild(liveRow);
+  scrollBottom();
+}
+function removeLiveRow() { if (liveRow) { liveRow.remove(); liveRow = null; } }
+
+/* ── 听写 ── */
+function updateDictStrip() {
+  $("ds-meta").textContent = dictCount > 0
+    ? `已上屏 ${dictCount} 段 · 停顿 0.5s 自动上屏`
+    : "停顿 0.5s 自动上屏";
+}
+function addDictation(text) {
+  dictCount += 1;
+  updateDictStrip();
+  $("seg-empty") && $("seg-empty").remove();
+  const el = document.createElement("div");
+  el.className = "seg";
+  el.innerHTML = `<span class="seg-time">${now()}</span><span class="seg-text"></span>
+    <button class="seg-copy">复制</button>`;
+  el.querySelector(".seg-text").textContent = text;
+  el.querySelector(".seg-copy").onclick = () => navigator.clipboard.writeText(text);
+  const list = $("seg-list");
+  list.insertBefore(el, list.firstChild);
+  while (list.children.length > 50) list.lastChild.remove();
+}
+
+/* ── 控制 ── */
+function toggleKey(key, el) {
+  el.classList.toggle("on");
+  if (ws && ws.readyState === 1)
+    ws.send(JSON.stringify({ cmd: "set", key, value: el.classList.contains("on") }));
+}
+function nav(pg) {
+  curPg = pg;
+  document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.dataset.pg === pg));
+  $("pg-chat").style.display = (pg === "chat" && state !== "loading") ? "block" : "none";
+  $("pg-dict").style.display = pg === "dict" ? "block" : "none";
+  $("pg-set").style.display = pg === "set" ? "block" : "none";
+}
+async function toggleAutostart() {
+  const on = !$("sw-auto").classList.contains("on");
+  await invoke("autostart_set", { enable: on });
+  $("sw-auto").classList.toggle("on", on);
+}
+function openLog() { invoke("open_log"); }
+
+setState("loading");
+invoke("autostart_get").then(v => $("sw-auto").classList.toggle("on", !!v)).catch(() => {});
+connect();
+</script>
+</body>
+</html>

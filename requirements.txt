@@ -1,0 +1,21 @@
+# torch/torchaudio 单独装（Windows: cu128，国内用阿里云镜像；macOS: 默认 index 自带 MPS）
+# uv pip install "torch==2.9.1+cu128" "torchaudio==2.9.1+cu128" --find-links https://mirrors.aliyun.com/pytorch-wheels/cu128/
+
+funasr>=1.2.0
+modelscope
+sounddevice
+soundfile
+numpy
+pyyaml
+python-dotenv
+openai
+ddgs
+silero-vad
+sherpa-onnx
+keyboard      # 听写模式：全局热键钩子 + 模拟 Ctrl+V
+pyperclip     # 听写模式：剪贴板注入/备份还原
+pystray       # 托盘外壳
+pillow        # 托盘图标绘制
+fastapi
+uvicorn
+websockets
