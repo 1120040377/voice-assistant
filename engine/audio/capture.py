@@ -20,8 +20,8 @@ def _decimate(data: np.ndarray, ratio: int) -> np.ndarray:
 class Chunk(np.ndarray):
     """AGC 后的音频块；raw 属性携带同一块的原始（pre-AGC）信号。
 
-    是 ndarray 子类，所有把它当普通数组用的消费方（KWS/VAD/ASR/听写）无感；
-    回声消除（AEC）需要吃原始信号，从 .raw 取。
+    是 ndarray 子类，把它当普通数组用的消费方（VAD/ASR/听写）无感；
+    需要原始信号的消费方从 .raw 取。
     """
     raw = None
 
@@ -135,7 +135,7 @@ class ChunkStream:
         return self._agc.gain
 
     def get(self, timeout: float | None = None) -> np.ndarray | None:
-        """取一块音频；带 timeout 时超时返回 None（供播报期间轮询 KWS 用）。"""
+        """取一块音频；带 timeout 时超时返回 None。"""
         try:
             return self.q.get(timeout=timeout)
         except queue.Empty:

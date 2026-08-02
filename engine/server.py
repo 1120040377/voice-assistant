@@ -1,8 +1,9 @@
 """本地 WebSocket 服务：向外壳/UI 广播引擎状态，并接收外壳下发的控制命令
 
-事件: {"type": "state", "state": "loading|idle|paused|listening|speaking|dictation"}
-      {"type": "user_text|reply|error", ...}（预留）
-命令: {"cmd": "set", "key": "wake_enabled|dictation_enabled", "value": bool}
+事件: {"type": "state", "state": "loading|idle|paused|dictation"}
+      {"type": "user_text|reply_delta|reply_done|dictation_text", ...}
+命令: {"cmd": "set", "key": "dictation_enabled", "value": bool}
+      {"cmd": "ask", "text": "..."}（面板发给助手的文字消息）
 
 新客户端连上时立刻补发最近一次状态，外壳重连后图标不会停在旧状态。
 """

@@ -6,8 +6,9 @@
 <!--
   Tauri 面板前端（零构建，静态文件即 frontendDist）
   数据通道：ws://127.0.0.1:8765/ws
-    收 → state / user_text / reply_style / reply_delta / reply_done / dictation_text
-    发 → {"cmd":"set","key":"wake_enabled"|"dictation_enabled","value":bool}
+    收 → state / user_text / reply_delta / reply_done / dictation_text
+    发 → {"cmd":"set","key":"dictation_enabled","value":bool}
+        {"cmd":"ask","text":"..."}（给助手发文字消息）
   Tauri invoke → set_tray_state / autostart_get / autostart_set / open_log
   设计对照：design/shell-overview-v1.html（tokens 同源）
 -->
@@ -51,12 +52,6 @@
   #dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--c-loading); }
   .breathing { animation: breathe 2.2s ease-in-out infinite; }
   @keyframes breathe { 0%,100% { opacity: .45; } 50% { opacity: 1; } }
-  #cap-eq { display: none; align-items: flex-end; gap: 2px; height: 10px; }
-  #cap-eq i { width: 2.5px; background: currentColor; border-radius: 1px; animation: eq .9s ease-in-out infinite; }
-  #cap-eq i:nth-child(1) { height: 40%; } #cap-eq i:nth-child(2) { height: 90%; animation-delay: .18s; }
-  #cap-eq i:nth-child(3) { height: 60%; animation-delay: .36s; } #cap-eq i:nth-child(4) { height: 80%; animation-delay: .1s; }
-  @keyframes eq { 0%,100% { transform: scaleY(.35); } 50% { transform: scaleY(1); } }
-
   #body { flex: 1; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #333a46 transparent; }
 
   .empty {
@@ -80,10 +75,6 @@
   .m-meta { display: flex; align-items: baseline; gap: 8px; margin-bottom: 3px; }
   .m-name { font-size: 11.5px; color: var(--ink-2); }
   .m-time { font-family: var(--mono); font-size: 10px; color: var(--ink-3); }
-  .m-style {
-    font-size: 10px; color: var(--c-speaking); border: 1px solid #f2b83b33;
-    padding: 0 5px; border-radius: 4px; line-height: 15px;
-  }
   .m-text { line-height: 1.65; overflow-wrap: break-word; }
   .m-text.pending { color: var(--ink-2); }
   .cursor { display: inline-block; width: 7px; height: 14px; background: var(--c-speaking);
@@ -94,11 +85,6 @@
     font-size: 10.5px; color: var(--ink-3); font-family: var(--mono);
   }
   .event::before { content: ""; width: 14px; height: 1px; background: var(--border); }
-  .live-eq { display: inline-flex; align-items: flex-end; gap: 2.5px; height: 12px; margin-right: 8px; }
-  .live-eq i { width: 3px; background: var(--c-listening); border-radius: 1.5px; animation: eq .8s ease-in-out infinite; }
-  .live-eq i:nth-child(1) { height: 50%; } .live-eq i:nth-child(2) { height: 100%; animation-delay: .15s; }
-  .live-eq i:nth-child(3) { height: 70%; animation-delay: .3s; } .live-eq i:nth-child(4) { height: 90%; animation-delay: .08s; }
-  .live-eq i:nth-child(5) { height: 55%; animation-delay: .22s; }
 
   #dict-strip {
     display: none; margin: 10px 14px; padding: 10px 12px;
@@ -153,6 +139,24 @@
   .switch.on { background: #1e4f38; }
   .switch.on::after { left: 17px; background: var(--c-listening); }
 
+  #composer {
+    display: flex; gap: 8px; padding: 10px 12px;
+    border-top: 1px solid var(--border-soft);
+  }
+  #chat-in {
+    flex: 1; min-width: 0; padding: 8px 12px;
+    background: var(--raised); border: 1px solid var(--border); border-radius: 8px;
+    color: var(--ink); font-family: var(--cn); font-size: 12.5px; outline: none;
+  }
+  #chat-in:focus { border-color: #3b5a82; }
+  #chat-in::placeholder { color: var(--ink-3); }
+  #chat-send {
+    flex: none; padding: 0 14px; border: none; border-radius: 8px;
+    background: #1e3a5c; color: #8ec2ff; font-family: var(--cn); font-size: 12px;
+    cursor: pointer;
+  }
+  #chat-send:hover { background: #24466e; }
+
   #ft { border-top: 1px solid var(--border-soft); padding: 9px 14px; display: flex; align-items: center; gap: 14px; }
   .ft-toggle { display: flex; align-items: center; gap: 7px; font-size: 11.5px; color: var(--ink-2); }
   #ft-hint { margin-left: auto; font-family: var(--mono); font-size: 10px; color: var(--ink-3); text-align: right; line-height: 1.5; }
@@ -178,7 +182,6 @@
     <div id="brand" data-tauri-drag-region><b>大包</b><span>voice-assistant</span></div>
     <div id="capsule">
       <span id="dot" class="breathing"></span>
-      <span id="cap-eq"><i></i><i></i><i></i><i></i></span>
       <span id="cap-text">连接引擎中…</span>
     </div>
   </div>
@@ -187,13 +190,13 @@
   <div id="body">
     <div id="loadview">
       <h3>引擎启动中</h3>
-      <p>正在加载唤醒词 / 语音识别 / 语音合成模型，首次启动约需半分钟。</p>
+      <p>正在加载语音识别模型，首次启动约需十几秒。</p>
       <div class="ld-bar"><i></i></div>
     </div>
 
     <div id="pg-chat">
       <div class="empty" id="chat-empty">
-        <b>喊「大包大包」开始对话</b><br>
+        <b>在下方输入框给大包发消息</b><br>
         或在任意窗口按住 <kbd>CapsLock</kbd> 语音输入
       </div>
       <div id="stream"></div>
@@ -215,11 +218,6 @@
     </div>
 
     <div class="pg" id="pg-set">
-      <h3>唤醒</h3>
-      <div class="card">
-        <div class="set-row"><div class="set-label">唤醒词<span>wakeword.keywords</span></div><span class="set-val">大包大包</span></div>
-        <div class="set-row"><div class="set-label">灵敏度<span>threshold / barge_in</span></div><span class="set-val">0.25 / 0.12</span></div>
-      </div>
       <h3>听写</h3>
       <div class="card">
         <div class="set-row"><div class="set-label">热键<span>dictation.hotkey</span></div><span class="set-val">CapsLock</span></div>
@@ -238,8 +236,11 @@
     </div>
   </div>
 
+  <div id="composer">
+    <input id="chat-in" placeholder="给大包发消息…" autocomplete="off">
+    <button id="chat-send" onclick="sendChat()">发送</button>
+  </div>
   <div id="ft">
-    <div class="ft-toggle"><div class="switch on" id="sw-wake" onclick="toggleKey('wake_enabled', this)"></div>唤醒词</div>
     <div class="ft-toggle"><div class="switch on" id="sw-dict" onclick="toggleKey('dictation_enabled', this)"></div>听写</div>
     <div id="ft-hint">按住 CapsLock 听写<br>双击锁定</div>
   </div>
@@ -254,19 +255,15 @@
 "use strict";
 const WS_URL = "ws://127.0.0.1:8765/ws";
 const STATES = {
-  loading:   { hex: "#8b93a1", text: "启动中…",             eq: false, breathe: true  },
-  idle:      { hex: "#58a6ff", text: "待机 · 喊「大包大包」", eq: false, breathe: true  },
-  paused:    { hex: "#6e7681", text: "唤醒词已暂停",         eq: false, breathe: false },
-  listening: { hex: "#3fd68f", text: "在听，你说",           eq: true,  breathe: false },
-  speaking:  { hex: "#f2b83b", text: "播报中",               eq: true,  breathe: false },
-  dictation: { hex: "#ff5d64", text: "听写中",               eq: false, breathe: true  },
+  loading:   { hex: "#8b93a1", text: "启动中…",                breathe: true  },
+  idle:      { hex: "#58a6ff", text: "待机 · 按住 CapsLock 听写", breathe: true  },
+  paused:    { hex: "#6e7681", text: "听写已暂停",              breathe: false },
+  dictation: { hex: "#ff5d64", text: "听写中",                  breathe: true  },
 };
 const invoke = window.__TAURI__ ? window.__TAURI__.core.invoke : async () => {};
 
 let ws = null, state = null, curPg = "chat";
 let replyEl = null;          // 正在流式渲染的回复气泡
-let pendingStyle = null;     // reply_style 先于 reply_delta 到达
-let liveRow = null;          // 聆听中的占位行
 let dictCount = 0;           // 本次听写会话已上屏段数
 
 const $ = id => document.getElementById(id);
@@ -288,7 +285,6 @@ function connect() {
 function handle(ev) {
   if (ev.type === "state") setState(ev.state);
   else if (ev.type === "user_text") addUser(ev.text);
-  else if (ev.type === "reply_style") pendingStyle = ev.style;
   else if (ev.type === "reply_delta") addReplyDelta(ev.text);
   else if (ev.type === "reply_done") finishReply(ev.interrupted);
   else if (ev.type === "dictation_text") addDictation(ev.text);
@@ -296,29 +292,20 @@ function handle(ev) {
 
 function setState(s) {
   if (!STATES[s]) return;
-  const prev = state;
   state = s;
   const st = STATES[s];
   const dot = $("dot");
   dot.style.background = st.hex;
   dot.classList.toggle("breathing", st.breathe);
   $("cap-text").textContent = st.text;
-  const eq = $("cap-eq");
-  eq.style.display = st.eq ? "flex" : "none";
-  eq.style.color = st.hex;
   invoke("set_tray_state", { state: s });
 
   $("loadview").style.display = s === "loading" ? "block" : "none";
   if (curPg === "chat") $("pg-chat").style.display = s === "loading" ? "none" : "block";
-  $("sw-wake").classList.toggle("on", s !== "paused");
-
-  if (s === "listening") showLiveRow();
-  else removeLiveRow();
+  if (s === "idle" || s === "paused") $("sw-dict").classList.toggle("on", s !== "paused");
 
   if (s === "dictation") { dictCount = 0; updateDictStrip(); $("dict-strip").style.display = "block"; }
   else $("dict-strip").style.display = "none";
-
-  if (prev === "speaking" && s !== "speaking") finishReply(false);
   scrollBottom();
 }
 
@@ -327,7 +314,7 @@ function scrollBottom() { const b = $("body"); b.scrollTop = b.scrollHeight; }
 function hideEmpty() { $("chat-empty").style.display = "none"; }
 
 function addUser(text) {
-  hideEmpty(); removeLiveRow();
+  hideEmpty();
   const el = document.createElement("div");
   el.className = "msg";
   el.innerHTML = `<div class="who u">你</div><div class="m-main">
@@ -343,11 +330,9 @@ function addReplyDelta(text) {
   if (!replyEl) {
     replyEl = document.createElement("div");
     replyEl.className = "msg";
-    const style = pendingStyle ? `<span class="m-style"></span>` : "";
     replyEl.innerHTML = `<div class="who a">包</div><div class="m-main">
-      <div class="m-meta"><span class="m-name">大包</span><span class="m-time">${now()}</span>${style}</div>
+      <div class="m-meta"><span class="m-name">大包</span><span class="m-time">${now()}</span></div>
       <div class="m-text"><span class="r-text"></span><span class="cursor"></span></div></div>`;
-    if (pendingStyle) replyEl.querySelector(".m-style").textContent = pendingStyle;
     $("stream").appendChild(replyEl);
   }
   replyEl.querySelector(".r-text").textContent += text;
@@ -355,32 +340,29 @@ function addReplyDelta(text) {
 }
 
 function finishReply(interrupted) {
-  if (!replyEl) { pendingStyle = null; return; }
+  if (!replyEl) return;
   const c = replyEl.querySelector(".cursor");
   if (c) c.remove();
   replyEl = null;
-  pendingStyle = null;
   if (interrupted) {
     const el = document.createElement("div");
     el.className = "event";
-    el.textContent = `${now()} 播报被打断`;
+    el.textContent = `${now()} 回复被中断`;
     $("stream").appendChild(el);
   }
   scrollBottom();
 }
 
-function showLiveRow() {
-  if (liveRow) return;
-  hideEmpty();
-  liveRow = document.createElement("div");
-  liveRow.className = "msg";
-  liveRow.innerHTML = `<div class="who u">你</div><div class="m-main">
-    <div class="m-meta"><span class="m-name">你</span><span class="m-time">现在</span></div>
-    <div class="m-text pending"><span class="live-eq"><i></i><i></i><i></i><i></i><i></i></span>在听…</div></div>`;
-  $("stream").appendChild(liveRow);
-  scrollBottom();
+/* ── 发消息 ── */
+function sendChat() {
+  const input = $("chat-in");
+  const text = input.value.trim();
+  if (!text) return;
+  if (!ws || ws.readyState !== 1) return;  // 离线：顶部黄条已提示
+  ws.send(JSON.stringify({ cmd: "ask", text }));
+  input.value = "";
+  if (curPg !== "chat") nav("chat");
 }
-function removeLiveRow() { if (liveRow) { liveRow.remove(); liveRow = null; } }
 
 /* ── 听写 ── */
 function updateDictStrip() {
@@ -415,6 +397,7 @@ function nav(pg) {
   $("pg-chat").style.display = (pg === "chat" && state !== "loading") ? "block" : "none";
   $("pg-dict").style.display = pg === "dict" ? "block" : "none";
   $("pg-set").style.display = pg === "set" ? "block" : "none";
+  $("composer").style.display = pg === "chat" ? "flex" : "none";
 }
 async function toggleAutostart() {
   const on = !$("sw-auto").classList.contains("on");
@@ -431,6 +414,7 @@ async function restartEngine() {
   setTimeout(() => { el.textContent = "重启"; }, 5000);
 }
 
+$("chat-in").addEventListener("keydown", e => { if (e.key === "Enter") sendChat(); });
 setState("loading");
 invoke("autostart_get").then(v => $("sw-auto").classList.toggle("on", !!v)).catch(() => {});
 connect();

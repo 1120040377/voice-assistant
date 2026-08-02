@@ -1,7 +1,7 @@
 """大脑（Claude 版）：Claude Agent SDK 常驻会话，默认 Claude Code 系统提示词。
 
-对外接口与 engine.brain.agent.Agent 完全一致（ask_stream / ask / reset），
-pipeline 无感切换。SDK 是 asyncio 接口，这里在独立线程常驻一个事件循环，
+对外接口与 engine.brain.agent.Agent 完全一致（ask_stream / ask / reset）。
+SDK 是 asyncio 接口，这里在独立线程常驻一个事件循环，
 用 queue.Queue 桥接成同步生成器。
 
 计费走 claude CLI 的订阅登录态；环境里不要有 ANTHROPIC_API_KEY，
@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from typing import Iterator
 
-from engine.brain.agent import _ERROR_REPLY, _FORMAT_RULE, _STYLE_PREFIXES, Reply
+from engine.brain.agent import _ERROR_REPLY, _STYLE_PREFIXES, Reply
 
 _DEFAULT_ALLOWED_TOOLS = ["WebSearch", "WebFetch", "Read", "Glob", "Grep"]
 
@@ -22,8 +22,7 @@ _DEFAULT_ALLOWED_TOOLS = ["WebSearch", "WebFetch", "Read", "Glob", "Grep"]
 class _StyleGate:
     """按行过滤流式文本：以 style:/语气: 开头的行转为 ("style", 行)，其余 ("text", 增量)。
 
-    Claude 在工具调用后的每段回复开头都可能再带一行 style 指令，逐行拦截
-    而不是只看首行；pipeline 的 TTS 按句取当前 style，中途更新语气自然生效。
+    历史遗留的保险：模型偶尔会在回复行首带 style 指令行，逐行拦掉不进正文。
     只有"当前未完行仍可能是 style 前缀"时才暂扣，普通文本几个字符内即放行。
     """
 
@@ -66,10 +65,8 @@ class _StyleGate:
 class ClaudeBrain:
     def __init__(self, cfg: dict):
         ccfg = cfg.get("claude", {})
-        self.default_style = cfg["tts"].get("default_style", "用自然亲切的语气说")
-        self._append_prompt = (
-            ccfg.get("system_prompt") or cfg["llm"]["system_prompt"]
-        ) + _FORMAT_RULE
+        self.default_style = cfg.get("tts", {}).get("default_style", "自然")
+        self._append_prompt = ccfg.get("system_prompt") or cfg["llm"]["system_prompt"]
         self._workdir = str(Path(ccfg.get("workdir", "~")).expanduser())
         self._max_turns = ccfg.get("max_turns", 25)
         self._permission_mode = ccfg.get("permission_mode", "acceptEdits")

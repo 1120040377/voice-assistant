@@ -171,9 +171,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 fn set_tray_state(app: AppHandle, state: String) {
     let (bytes, label): (&[u8], &str) = match state.as_str() {
         "idle" => (include_bytes!("../icons/tray-idle.png"), "待机"),
-        "paused" => (include_bytes!("../icons/tray-paused.png"), "唤醒词已暂停"),
-        "listening" => (include_bytes!("../icons/tray-listening.png"), "聆听中"),
-        "speaking" => (include_bytes!("../icons/tray-speaking.png"), "播报中"),
+        "paused" => (include_bytes!("../icons/tray-paused.png"), "听写已暂停"),
         "dictation" => (include_bytes!("../icons/tray-dictation.png"), "听写中"),
         _ => (include_bytes!("../icons/tray-loading.png"), "启动中…"),
     };

@@ -1,75 +1,28 @@
-# 语音助手配置
+# 语音输入法 + 助手面板 配置
 audio:
-  sample_rate: 16000        # ASR/KWS/VAD 工作采样率
-  echo_settle_ms: 500       # 收音前等在途回声落地的时长（防止听见自己的应答/播报尾音）
-  capture_sample_rate: 48000  # 麦克风打开采样率：16k 会触发 Windows 语音增强 DSP（播放时硬静音麦克风），48k 走原始路径
+  sample_rate: 16000        # ASR/VAD 工作采样率
+  capture_sample_rate: 48000  # 麦克风打开采样率：16k 会触发 Windows 语音增强 DSP，48k 走原始路径
   channels: 1
   input_device: null        # null = 系统默认麦克风
-  output_device: null       # null = 系统默认扬声器
-
-wakeword:
-  enabled: true
-  # sherpa-onnx KWS 格式：拼音声母/韵母以空格分隔，@后为显示名
-  # 生成方法见 https://k2-fsa.github.io/sherpa/onnx/kws/index.html
-  keywords: "d à b āo d à b āo @大包大包"
-  threshold: 0.25
-  barge_in_threshold: 0.12   # 播报中打断用更灵敏的阈值（人声叠回声信噪比低）
-  followup_window_s: 8       # 播完后追问窗口：等这么多秒有话继续对话，无话回待机（0=关闭）
-  ack_texts:                 # 唤醒后的语音应答（启动时预合成缓存，随机播一个）
-    - "我在"
-    - "哎，你说"
-    - "在呢"
-  command_ack_texts:         # 收到指令后的确认应答（LLM 首句前先应一声，填补静默）
-    - "好的"
-    - "收到"
-    - "稍等哈"
-    - "我看看"
+  output_device: null       # null = 系统默认扬声器（听写提示音）
 
 vad:
-  threshold: 0.5
-  min_silence_ms: 800       # 静音多久判定说完
-  max_speech_s: 30          # 单句最长时间
+  threshold: 0.5            # silero 人声概率门限（听写断句用）
 
 asr:
   model: "iic/SenseVoiceSmall"   # ModelScope 模型 ID，首次运行自动下载
 
-dictation:                    # 语音输入法：任意窗口按住热键说话，文字注入光标处（阶段①仅 Windows）
+dictation:                    # 语音输入法：任意窗口按住热键说话，文字注入光标处（仅 Windows）
   enabled: true
   hotkey: caps_lock           # keyboard 库键名，下划线代空格；短按透传原按键功能
   min_hold_ms: 300            # 按住超过此时长才算听写，短于则当普通按键
   double_tap_lock: true       # 双击热键锁定长听写（免按持续听写，再按一次退出）
   double_tap_ms: 400          # 双击判定窗口：上次短按松开到下次按下的间隔
   partial_interval_ms: 400    # 伪流式滚动重识别间隔（字幕条刷新节奏）
-  min_silence_ms: 500         # 停顿多久当前段定稿上屏（比对话模式的 800 灵敏，断句快）
+  min_silence_ms: 500         # 停顿多久当前段定稿上屏
   max_segment_s: 15           # 单段上限，超长强制定稿（限制滚动重识别开销）
   restore_clipboard: true     # 注入后还原剪贴板（仅文本内容）
   strip_trailing_period: true # 松开定稿的最后一段去掉末尾句号
-
-# 播报中直接说话打断：已停用（实测"暂停判定再恢复"造成播报卡顿），
-# 播报中打断请喊唤醒词；播完后的追问窗口不受影响。留作以后重试的开关。
-doubletalk:
-  enabled: false
-  min_ms: 300            # 需持续时长（防关门声/咳嗽等瞬时噪声误触发）
-  min_rms: 0.0008        # 能量门限的绝对下限
-  vad_threshold: 0.6     # silero 人声概率门限（仅静默期检测）
-  noise_floor_ratio: 3.0 # 能量门限 = max(min_rms, 待机学到的环境底噪 × 此系数)
-
-# AEC 打断：播报期用 DTLN-aec 消回声，残差上做人声/唤醒词检测 → 播报中直接说话可打断
-# 首次播报开头几秒自动标定播放→麦克风延迟（标定期内暂不检测）
-aec:
-  enabled: true
-  model_dir: "models/dtln_aec"
-  min_ms: 250            # 残差人声持续时长（防瞬时噪声）
-  min_rms: 0.004         # 残差能量门限：实测人声 0.02~0.07，回声泄漏 <0.002
-  vad_threshold: 0.6     # silero 人声概率门限
-  # delay_ms: 700        # 固定延迟（跳过自动标定）；一般不用设
-
-# 相关性判定：听到人声后再判"是不是对助手说的"（防旁人聊天/电视/自言自语误触发）
-# 指令词直判 + 碎语直拒 + DeepSeek 是/否分类（亚秒级，用的备胎 key）
-relevance:
-  enabled: true
-  model: "deepseek-chat"
-  timeout_s: 3.0
 
 llm:
   provider: "claude"          # claude（Agent SDK 常驻会话）| deepseek（备胎）
@@ -79,15 +32,12 @@ llm:
   max_tool_rounds: 4
   # API key 从 .env 的 DEEPSEEK_API_KEY 读取
   system_prompt: |
-    你是一个中文语音助手。用户的话会通过语音识别转成文字给你，可能有少量识别错误，请结合上下文理解真实意图。
+    你是一个常驻在用户电脑上的中文助手，用户从桌面小面板给你发文字消息。
     需要查询实时信息时使用工具：天气用 get_weather，新闻/时事/其他实时内容用 web_search。
-    你的回答会被语音合成朗读出来，因此：
-    - 口语化、短句，像聊天一样自然
-    - 不要用 markdown、列表符号、表情
-    - 数字和单位用适合朗读的写法
-    - 内容尽量控制在几句话内，除非用户明确要求详细
-    - 用户说「退下吧」「没事了」「拜拜」这类告退的话，只简短道别一句就好，
-      别再追问还有什么需要——说完助手就回待机了
+    你的回答显示在一个窄小的聊天面板里，按纯文本渲染，因此：
+    - 简短、直接，像聊天一样自然
+    - 不要用 markdown 标记（面板不渲染，星号井号会原样显示）
+    - 长内容拆成短段落
 
 # provider=claude 时生效；计费走 claude CLI 订阅登录态（环境勿设 ANTHROPIC_API_KEY）
 claude:
@@ -110,8 +60,8 @@ claude:
       env:
         RS_MCP_WRITE: "1"
   system_prompt: |
-    你是一个常驻在用户电脑上的中文语音助手，也是能操作这台电脑的助理。
-    用户的话经语音识别转文字，可能有少量识别错误，结合上下文理解真实意图。
+    你是一个常驻在用户电脑上的中文助手，也是能操作这台电脑的助理。
+    用户从桌面小面板给你发文字消息。
     闲聊和问答直接回答；用户要你查资料、看文件、干活时用工具完成再汇报。
     你的工作目录是唯一能写文件的沙箱，产物都放那里。
     用户提到工单、任务单、ticket 时用 visualticket 的工具操作。
@@ -119,22 +69,12 @@ claude:
     「智能体平台项目集 / BUG清单」，用 vt_tickets 查询，folderId 直接传这个 URL：
     https://bizfocus.visualticket.cn/v/m/l/fa4uhaaor7r4/faxonps4s2kg?functionType=0&hierarchyType=2
     注意：单条工单返回很大，limit 每次不要超过 20，需要总数就按状态口头汇总，
-    播报只报总数、状态分布和高优先级的几条，不要逐条念。
-    你的回答会被语音合成朗读出来，因此：
-    - 口语化、短句，像聊天一样自然
-    - 不要用 markdown、列表符号、表情
-    - 数字和单位用适合朗读的写法
-    - 内容尽量控制在几句话内，除非用户明确要求详细
-    - 干活过程中的说明也要简短口语化，适合边做边播报
-    - 用户说「退下吧」「没事了」「拜拜」这类告退的话，只简短道别一句就好，
-      别再追问还有什么需要——说完助手就回待机了
-
-tts:
-  backend: "cosyvoice2"     # cosyvoice2 | dummy
-  model_dir: "models/CosyVoice2-0.5B"
-  default_style: "用自然亲切的语气说"
-  sample_rate: 24000
-  volume: 0.85              # 播报音量（0-1），调低可减少回声、改善播报中打断的识别
+    回复只报总数、状态分布和高优先级的几条，不要逐条列。
+    你的回答显示在一个窄小的聊天面板里，按纯文本渲染，因此：
+    - 简短、直接，像聊天一样自然
+    - 不要用 markdown 标记（面板不渲染，星号井号会原样显示）
+    - 长内容拆成短段落
+    - 干活过程中的说明也要简短
 
 server:
   host: "127.0.0.1"
