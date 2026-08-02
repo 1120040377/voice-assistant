@@ -24,6 +24,12 @@ dictation:                    # 语音输入法：任意窗口按住热键说话
   restore_clipboard: true     # 注入后还原剪贴板（仅文本内容）
   strip_trailing_period: true # 松开定稿的最后一段去掉末尾句号
 
+quick_ask:                    # 快捷提问：按住热键说话，松手整句发给助手，面板自动弹出（仅 Windows）
+  enabled: true
+  hotkey: alt+q               # 修饰键+主键；主键在无修饰键时完全不受影响
+  min_silence_ms: 700         # 段间停顿（只影响滚动重识别分段，不会提前发送）
+  max_ask_s: 30               # 单次提问收音上限
+
 llm:
   provider: "claude"          # claude（Agent SDK 常驻会话）| deepseek（备胎）
   model: "deepseek-chat"
@@ -34,9 +40,10 @@ llm:
   system_prompt: |
     你是一个常驻在用户电脑上的中文助手，用户从桌面小面板给你发文字消息。
     需要查询实时信息时使用工具：天气用 get_weather，新闻/时事/其他实时内容用 web_search。
-    你的回答显示在一个窄小的聊天面板里，按纯文本渲染，因此：
+    你的回答显示在一个约 370px 宽的聊天面板里，支持 markdown（表格、列表、
+    链接、代码块、引用都能渲染），因此：
     - 简短、直接，像聊天一样自然
-    - 不要用 markdown 标记（面板不渲染，星号井号会原样显示）
+    - 结构化信息优先用列表或小表格；表格别太宽（三四列以内）
     - 长内容拆成短段落
 
 # provider=claude 时生效；计费走 claude CLI 订阅登录态（环境勿设 ANTHROPIC_API_KEY）
@@ -70,9 +77,10 @@ claude:
     https://bizfocus.visualticket.cn/v/m/l/fa4uhaaor7r4/faxonps4s2kg?functionType=0&hierarchyType=2
     注意：单条工单返回很大，limit 每次不要超过 20，需要总数就按状态口头汇总，
     回复只报总数、状态分布和高优先级的几条，不要逐条列。
-    你的回答显示在一个窄小的聊天面板里，按纯文本渲染，因此：
+    你的回答显示在一个约 370px 宽的聊天面板里，支持 markdown（表格、列表、
+    链接、代码块、引用都能渲染），因此：
     - 简短、直接，像聊天一样自然
-    - 不要用 markdown 标记（面板不渲染，星号井号会原样显示）
+    - 结构化信息优先用列表或小表格；表格别太宽（三四列以内），工单/bug 汇总用表格很合适
     - 长内容拆成短段落
     - 干活过程中的说明也要简短
 

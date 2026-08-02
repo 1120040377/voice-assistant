@@ -173,6 +173,7 @@ fn set_tray_state(app: AppHandle, state: String) {
         "idle" => (include_bytes!("../icons/tray-idle.png"), "待机"),
         "paused" => (include_bytes!("../icons/tray-paused.png"), "听写已暂停"),
         "dictation" => (include_bytes!("../icons/tray-dictation.png"), "听写中"),
+        "asking" => (include_bytes!("../icons/tray-listening.png"), "提问中"),
         _ => (include_bytes!("../icons/tray-loading.png"), "启动中…"),
     };
     if let Some(tray) = app.tray_by_id("main") {
@@ -227,6 +228,38 @@ fn open_log() {
     let _ = Command::new("notepad.exe").arg(log).spawn();
 }
 
+#[tauri::command]
+fn open_url(url: String) {
+    // 面板里的 markdown 链接用系统默认浏览器打开；只放行 http(s)
+    if url.starts_with("http://") || url.starts_with("https://") {
+        let _ = Command::new("explorer").arg(&url).spawn();
+    }
+}
+
+/// 语音快捷提问后自动弹出面板：贴屏幕右下角、置顶但不抢焦点
+/// （用户可能正在打字；面板 alwaysOnTop，读完点面板再点别处即收起）
+#[tauri::command]
+fn show_panel(app: AppHandle) {
+    let Some(w) = app.get_webview_window("panel") else {
+        return;
+    };
+    if w.is_visible().unwrap_or(false) {
+        return;
+    }
+    if let Ok(Some(mon)) = w.primary_monitor() {
+        let ms = mon.size();
+        let mp = mon.position();
+        let (pw, ph) = w
+            .outer_size()
+            .map(|s| (s.width as i32, s.height as i32))
+            .unwrap_or((400, 620));
+        let x = (mp.x + ms.width as i32 - pw - 16).max(8);
+        let y = (mp.y + ms.height as i32 - ph - 72).max(8);
+        let _ = w.set_position(PhysicalPosition::new(x, y));
+    }
+    let _ = w.show();
+}
+
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -234,6 +267,8 @@ fn main() {
             autostart_get,
             autostart_set,
             open_log,
+            open_url,
+            show_panel,
             restart_engine
         ])
         .setup(|app| {

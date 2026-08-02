@@ -53,6 +53,9 @@
   .breathing { animation: breathe 2.2s ease-in-out infinite; }
   @keyframes breathe { 0%,100% { opacity: .45; } 50% { opacity: 1; } }
   #body { flex: 1; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #333a46 transparent; }
+  #body::-webkit-scrollbar { width: 8px; }
+  #body::-webkit-scrollbar-thumb { background: #2c333f; border-radius: 4px; border: 2px solid var(--panel); }
+  #body::-webkit-scrollbar-track { background: transparent; }
 
   .empty {
     text-align: center; color: var(--ink-3); padding: 120px 40px 0; line-height: 2.1;
@@ -64,7 +67,8 @@
     border-radius: 5px; padding: 2px 7px;
   }
 
-  .msg { padding: 9px 16px 2px; display: flex; gap: 10px; }
+  .msg { padding: 9px 16px 2px; display: flex; gap: 10px; animation: rise .18s ease-out; }
+  @keyframes rise { from { opacity: 0; transform: translateY(4px); } }
   .who {
     flex: none; width: 26px; height: 26px; border-radius: 7px;
     font-size: 11.5px; display: flex; align-items: center; justify-content: center; margin-top: 1px;
@@ -76,10 +80,49 @@
   .m-name { font-size: 11.5px; color: var(--ink-2); }
   .m-time { font-family: var(--mono); font-size: 10px; color: var(--ink-3); }
   .m-text { line-height: 1.65; overflow-wrap: break-word; }
-  .m-text.pending { color: var(--ink-2); }
+  .msg.ai .m-text {
+    background: var(--raised); border: 1px solid var(--border-soft);
+    border-radius: 10px; border-top-left-radius: 3px; padding: 8px 12px;
+  }
   .cursor { display: inline-block; width: 7px; height: 14px; background: var(--c-speaking);
     vertical-align: -2px; margin-left: 2px; animation: blink 1s steps(1) infinite; }
   @keyframes blink { 50% { opacity: 0; } }
+
+  /* ── markdown 排版（助手回复） ── */
+  .md > :first-child { margin-top: 0; }
+  .md > :last-child { margin-bottom: 0; }
+  .md p { margin: 0 0 7px; }
+  .md h1, .md h2, .md h3, .md h4, .md h5, .md h6 {
+    font-size: 13.5px; font-weight: 600; color: var(--ink); margin: 10px 0 5px;
+    padding-bottom: 3px; border-bottom: 1px solid var(--border-soft);
+  }
+  .md h1 { font-size: 14.5px; } .md h2 { font-size: 14px; }
+  .md h4, .md h5, .md h6 { border-bottom: none; }
+  .md ul, .md ol { margin: 2px 0 8px; padding-left: 20px; }
+  .md li { margin: 2.5px 0; }
+  .md li::marker { color: var(--ink-3); font-family: var(--mono); font-size: 11px; }
+  .md a { color: var(--c-idle); text-decoration: none; border-bottom: 1px solid #58a6ff44; cursor: pointer; }
+  .md a:hover { border-bottom-color: var(--c-idle); }
+  .md code {
+    font-family: var(--mono); font-size: 11.5px; color: #9ecbff;
+    background: #10131a; border: 1px solid #232936; border-radius: 4px; padding: 1px 5px;
+  }
+  .md pre {
+    background: #10131a; border: 1px solid #232936; border-radius: 8px;
+    padding: 9px 11px; margin: 4px 0 8px; overflow-x: auto;
+    scrollbar-width: thin; scrollbar-color: #333a46 transparent;
+  }
+  .md pre code { background: none; border: none; padding: 0; color: #c9d4e3; font-size: 11.5px; line-height: 1.6; }
+  .md blockquote {
+    margin: 4px 0 8px; padding: 2px 0 2px 10px;
+    border-left: 2px solid #3b4351; color: var(--ink-2);
+  }
+  .md hr { border: none; border-top: 1px solid var(--border-soft); margin: 10px 0; }
+  .md .tbl { overflow-x: auto; margin: 4px 0 8px; scrollbar-width: thin; scrollbar-color: #333a46 transparent; }
+  .md table { border-collapse: collapse; font-size: 12px; min-width: 60%; }
+  .md th, .md td { border: 1px solid #2a303b; padding: 4.5px 9px; text-align: left; white-space: nowrap; }
+  .md th { background: #1c212b; font-weight: 600; color: var(--ink-2); font-size: 11.5px; }
+  .md tr:nth-child(even) td { background: #191d26; }
   .event {
     display: flex; align-items: center; gap: 8px; padding: 7px 16px 0 52px;
     font-size: 10.5px; color: var(--ink-3); font-family: var(--mono);
@@ -197,7 +240,8 @@
     <div id="pg-chat">
       <div class="empty" id="chat-empty">
         <b>在下方输入框给大包发消息</b><br>
-        或在任意窗口按住 <kbd>CapsLock</kbd> 语音输入
+        按住 <kbd>Alt+Q</kbd> 说话，松手直接提问<br>
+        按住 <kbd>CapsLock</kbd> 在任意窗口语音输入
       </div>
       <div id="stream"></div>
       <div id="dict-strip">
@@ -212,6 +256,7 @@
         <div class="hk-row"><kbd>按住 CapsLock</kbd><span class="hk-desc">说话，松开或停顿上屏</span></div>
         <div class="hk-row"><kbd>双击 CapsLock</kbd><span class="hk-desc">锁定长听写，再按一次退出</span></div>
         <div class="hk-row"><kbd>短按 CapsLock</kbd><span class="hk-desc">保持原大小写切换功能</span></div>
+        <div class="hk-row"><kbd>按住 Alt+Q</kbd><span class="hk-desc">说话问大包，松手发送并弹出回复</span></div>
       </div>
       <h3>最近上屏（本次运行）</h3>
       <div class="card" id="seg-list"><div id="seg-empty">还没有听写记录</div></div>
@@ -242,7 +287,7 @@
   </div>
   <div id="ft">
     <div class="ft-toggle"><div class="switch on" id="sw-dict" onclick="toggleKey('dictation_enabled', this)"></div>听写</div>
-    <div id="ft-hint">按住 CapsLock 听写<br>双击锁定</div>
+    <div id="ft-hint">按住 CapsLock 听写<br>按住 Alt+Q 问大包</div>
   </div>
   <div id="tabs">
     <button class="tab active" data-pg="chat" onclick="nav('chat')">对话</button>
@@ -259,6 +304,7 @@ const STATES = {
   idle:      { hex: "#58a6ff", text: "待机 · 按住 CapsLock 听写", breathe: true  },
   paused:    { hex: "#6e7681", text: "听写已暂停",              breathe: false },
   dictation: { hex: "#ff5d64", text: "听写中",                  breathe: true  },
+  asking:    { hex: "#3fd68f", text: "在听，问大包…",           breathe: true  },
 };
 const invoke = window.__TAURI__ ? window.__TAURI__.core.invoke : async () => {};
 
@@ -288,6 +334,88 @@ function handle(ev) {
   else if (ev.type === "reply_delta") addReplyDelta(ev.text);
   else if (ev.type === "reply_done") finishReply(ev.interrupted);
   else if (ev.type === "dictation_text") addDictation(ev.text);
+  else if (ev.type === "voice_ask") { nav("chat"); invoke("show_panel"); }
+}
+
+/* ── markdown 渲染（转义优先，输出只含白名单标签） ── */
+const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;")
+                  .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+function inlineMd(s) {   // 输入已转义
+  const codes = [];
+  s = s.replace(/`([^`]+)`/g, (_, c) => "\x00" + (codes.push(c) - 1) + "\x00");
+  s = s.replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2">$1</a>');
+  s = s.replace(/(^|[\s（(])(https?:\/\/[^\s<）)]+)/g, '$1<a href="$2">$2</a>');
+  s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  s = s.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
+  s = s.replace(/~~([^~]+)~~/g, "<del>$1</del>");
+  return s.replace(/\x00(\d+)\x00/g, (_, i) => `<code>${codes[+i]}</code>`);
+}
+
+function buildList(items) {
+  const base = items[0].d, tag = items[0].o ? "ol" : "ul";
+  let html = `<${tag}>`, i = 0;
+  while (i < items.length) {
+    if (items[i].d > base) {
+      const sub = [];
+      while (i < items.length && items[i].d > base) sub.push(items[i++]);
+      html = html.replace(/<\/li>$/, buildList(sub) + "</li>");
+    } else {
+      html += `<li>${inlineMd(esc(items[i++].t))}</li>`;
+    }
+  }
+  return html + `</${tag}>`;
+}
+
+function renderMd(src) {
+  const lines = src.replace(/\r/g, "").split("\n");
+  let html = "", i = 0, para = [], m;
+  const flushP = () => {
+    if (para.length) {
+      html += `<p>${inlineMd(esc(para.join("\n"))).replace(/\n/g, "<br>")}</p>`;
+      para = [];
+    }
+  };
+  const isSep = l => l.includes("-") && /^\s*\|?[\s:|-]+\|[\s:|-]*$/.test(l);
+  const cells = l => l.replace(/^\s*\|/, "").replace(/\|\s*$/, "").split("|").map(c => c.trim());
+  while (i < lines.length) {
+    const l = lines[i];
+    if (/^\s*```/.test(l)) {                    // 未闭合的围栏（流式中）吃到结尾
+      flushP();
+      const buf = []; i++;
+      while (i < lines.length && !/^\s*```/.test(lines[i])) buf.push(lines[i++]);
+      i++;
+      html += `<pre><code>${esc(buf.join("\n"))}</code></pre>`;
+    } else if (/^\s*$/.test(l)) { flushP(); i++; }
+    else if ((m = l.match(/^(#{1,6})\s+(.*)/))) {
+      flushP(); html += `<h${m[1].length}>${inlineMd(esc(m[2]))}</h${m[1].length}>`; i++;
+    } else if (/^\s*([-*_])\s*(\1\s*){2,}$/.test(l)) { flushP(); html += "<hr>"; i++; }
+    else if (/^\s*>/.test(l)) {
+      flushP();
+      const buf = [];
+      while (i < lines.length && /^\s*>/.test(lines[i])) buf.push(lines[i++].replace(/^\s*>\s?/, ""));
+      html += `<blockquote>${inlineMd(esc(buf.join("\n"))).replace(/\n/g, "<br>")}</blockquote>`;
+    } else if (/^\s*([-*+]|\d+[.、])\s+/.test(l)) {
+      flushP();
+      const items = [];
+      while (i < lines.length && (m = lines[i].match(/^(\s*)([-*+]|\d+[.、])\s+(.*)$/))) {
+        items.push({ d: Math.floor(m[1].replace(/\t/g, "  ").length / 2),
+                     o: /\d/.test(m[2]), t: m[3] });
+        i++;
+      }
+      html += buildList(items);
+    } else if (l.includes("|") && i + 1 < lines.length && isSep(lines[i + 1])) {
+      flushP();
+      const head = cells(l).map(c => `<th>${inlineMd(esc(c))}</th>`).join("");
+      i += 2;
+      let rows = "";
+      while (i < lines.length && lines[i].includes("|") && !/^\s*$/.test(lines[i]))
+        rows += `<tr>${cells(lines[i++]).map(c => `<td>${inlineMd(esc(c))}</td>`).join("")}</tr>`;
+      html += `<div class="tbl"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
+    } else { para.push(l); i++; }
+  }
+  flushP();
+  return html;
 }
 
 function setState(s) {
@@ -329,13 +457,15 @@ function addReplyDelta(text) {
   hideEmpty();
   if (!replyEl) {
     replyEl = document.createElement("div");
-    replyEl.className = "msg";
+    replyEl.className = "msg ai";
+    replyEl._raw = "";
     replyEl.innerHTML = `<div class="who a">包</div><div class="m-main">
       <div class="m-meta"><span class="m-name">大包</span><span class="m-time">${now()}</span></div>
-      <div class="m-text"><span class="r-text"></span><span class="cursor"></span></div></div>`;
+      <div class="m-text"><div class="r-text md"></div><span class="cursor"></span></div></div>`;
     $("stream").appendChild(replyEl);
   }
-  replyEl.querySelector(".r-text").textContent += text;
+  replyEl._raw += text;
+  replyEl.querySelector(".r-text").innerHTML = renderMd(replyEl._raw);
   scrollBottom();
 }
 
@@ -415,6 +545,15 @@ async function restartEngine() {
 }
 
 $("chat-in").addEventListener("keydown", e => { if (e.key === "Enter") sendChat(); });
+document.addEventListener("click", e => {
+  const a = e.target.closest(".md a");
+  if (!a) return;
+  e.preventDefault();
+  const url = a.getAttribute("href");
+  if (!/^https?:\/\//.test(url)) return;
+  if (window.__TAURI__) invoke("open_url", { url });   // 系统默认浏览器打开
+  else window.open(url, "_blank");
+});
 setState("loading");
 invoke("autostart_get").then(v => $("sw-auto").classList.toggle("on", !!v)).catch(() => {});
 connect();

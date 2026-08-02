@@ -30,6 +30,7 @@ class Engine:
         self.bus = EventBus()
         self.dictation = None
         self._chat_q: "queue.Queue[str]" = queue.Queue()
+        self.quick_ask = None
         start_server(
             self.bus,
             self.cfg["server"]["host"],
@@ -106,13 +107,44 @@ class Engine:
         print(f"听写已启用：任意窗口按住 {d.hotkey} 说话，停顿或松开上屏。")
         return d
 
+    def _start_quick_ask(self):
+        """快捷提问：按住热键说话，松开整句直接发给助手，面板自动弹出。"""
+        acfg = self.cfg.get("quick_ask") or {}
+        if not acfg.get("enabled") or sys.platform != "win32":
+            return None
+        from engine.quickask import QuickAskController
+
+        overlay = (self.dictation.overlay if self.dictation is not None
+                   else None)
+        if overlay is None:
+            from engine.dictation import SubtitleOverlay
+
+            overlay = SubtitleOverlay()
+        q = QuickAskController(
+            self.cfg, self.asr, self.player, overlay,
+            on_state=lambda active: self.bus.emit_state(
+                "asking" if active else self._standby_state()
+            ),
+            on_ask=self._voice_ask,
+        )
+        q.start()
+        self.quick_ask = q
+        print(f"快捷提问已启用：按住 {q.hotkey} 说话，松手发送给助手。")
+        return q
+
+    def _voice_ask(self, text: str):
+        """语音提问定稿：通知外壳弹出面板，问题进问答队列。"""
+        self.bus.emit({"type": "voice_ask"})
+        self._chat_q.put(text)
+
     def run(self):
         threading.Thread(target=self._chat_worker, daemon=True).start()
         dictation = self._start_dictation()
+        quick_ask = self._start_quick_ask()
         self.bus.emit_state(self._standby_state())
-        if dictation is None:
-            # 无听写（配置关闭或非 Windows）：不占麦克风，只服务面板问答
-            print("听写未启用，仅面板问答。Ctrl+C 退出。\n")
+        if dictation is None and quick_ask is None:
+            # 无热键功能（配置关闭或非 Windows）：不占麦克风，只服务面板问答
+            print("听写/快捷提问未启用，仅面板问答。Ctrl+C 退出。\n")
             while True:
                 time.sleep(3600)
         stream = self.recorder.open_stream()
@@ -122,8 +154,10 @@ class Engine:
                 chunk = stream.get()
                 if chunk is None:
                     continue
-                if dictation.wants_audio:
+                if dictation is not None and dictation.wants_audio:
                     dictation.feed(chunk)
+                elif quick_ask is not None and quick_ask.wants_audio:
+                    quick_ask.feed(chunk)
         finally:
             stream.close()
 
